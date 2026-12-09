@@ -1,3 +1,15 @@
+# Load CcInfo and related providers from cc_info.bzl and cc_providers.bzl
+load(":cc_info.bzl", "CcInfo", "_CcInfoRaw")
+load(
+    ":cc_providers.bzl",
+    "CcCompilationContext",
+    "CcDebugContext",
+    "CcLinkingContext",
+    "CcToolchainConfigInfo",
+    "LibraryToLink",
+    "LinkerInput",
+)
+
 AnalysisFailureInfo = provider()
 AnalysisTestResultInfo = provider()
 ConfigSettingInfo = provider()
@@ -1574,6 +1586,7 @@ exported_rules = {
 }
 exported_toplevels = {
     "AnalysisFailureInfo": AnalysisFailureInfo,
+    "CcInfo": CcInfo,
     "AnalysisTestResultInfo": AnalysisTestResultInfo,
     "DefaultInfo": DefaultInfo,
     "OutputGroupInfo": OutputGroupInfo,
