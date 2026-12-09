@@ -1,10 +1,26 @@
 # Copyright 2024 The Bonanza Authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license.
 
-"""cc_common module shim for Bonanza fork Phase 2.
+"""cc_common module shim for Bonanza fork Phase 2+3.
 
 This module provides minimal cc_common functions required by rules_rust 0.56.0.
+
+Phase 2 functions:
+- configure_features, get_tool_for_action, get_environment_variables, create_link_variables
+
+Phase 3 functions:
+- create_linker_input, create_library_to_link, create_linking_context
+- merge_cc_infos, get_memory_inefficient_command_line
 """
+
+load(
+    ":cc_providers.bzl",
+    "CcCompilationContext",
+    "CcLinkingContext",
+    "LibraryToLink",
+    "LinkerInput",
+)
+load(":cc_info.bzl", "CcInfo")
 
 # =============================================================================
 # Action Name Constants
@@ -148,18 +164,7 @@ def _compute_enabled_features(cc_toolchain, requested_features, unsupported_feat
 # =============================================================================
 
 def configure_features(ctx = None, cc_toolchain = None, *, language = None, requested_features = [], unsupported_features = []):
-    """Creates a FeatureConfiguration from a cc_toolchain.
-
-    Args:
-        ctx: The rule context. Used to access package-level features.
-        cc_toolchain: The CcToolchainInfo provider. Required.
-        language: The language to configure for. Currently unused.
-        requested_features: List of feature names to enable.
-        unsupported_features: List of feature names to disable.
-
-    Returns:
-        A FeatureConfiguration provider.
-    """
+    """Creates a FeatureConfiguration from a cc_toolchain."""
     if cc_toolchain == None:
         fail("cc_toolchain is required for configure_features")
 
@@ -207,15 +212,7 @@ def action_is_enabled(*, feature_configuration, action_name):
 # =============================================================================
 
 def get_tool_for_action(*, feature_configuration, action_name):
-    """Returns the tool path for a given action.
-
-    Args:
-        feature_configuration: A FeatureConfiguration provider.
-        action_name: The action name (e.g., "c++-link-executable").
-
-    Returns:
-        The tool path as a string.
-    """
+    """Returns the tool path for a given action."""
     if action_name in feature_configuration.action_configs:
         return feature_configuration.action_configs[action_name]
 
@@ -231,16 +228,7 @@ def get_tool_for_action(*, feature_configuration, action_name):
 # =============================================================================
 
 def get_environment_variables(*, feature_configuration, action_name, variables = None):
-    """Returns environment variables for a given action.
-
-    Args:
-        feature_configuration: A FeatureConfiguration provider.
-        action_name: The action name.
-        variables: A CcLinkVariables struct for template expansion.
-
-    Returns:
-        Dict of environment variable names to values.
-    """
+    """Returns environment variables for a given action."""
     env = {}
     cc_toolchain = feature_configuration.cc_toolchain
 
@@ -268,25 +256,7 @@ def create_link_variables(
         must_keep_debug = True,
         use_test_only_flags = False,
         is_static_linking_mode = True):
-    """Creates link variables used for linking actions.
-
-    Args:
-        cc_toolchain: CcToolchainInfo provider.
-        feature_configuration: FeatureConfiguration provider.
-        output_file: Optional output File.
-        param_file: Optional parameter File.
-        library_search_directories: Optional depset of -L directories.
-        runtime_library_search_directories: Optional depset of -rpath directories.
-        user_link_flags: List of additional link flags.
-        is_using_linker: True when using linker, False for archiver.
-        is_linking_dynamic_library: True when creating a dynamic library.
-        must_keep_debug: When False, exposes strip_debug_symbols variable.
-        use_test_only_flags: When True, sets is_cc_test variable.
-        is_static_linking_mode: Unused, for API compatibility.
-
-    Returns:
-        CcLinkVariables struct.
-    """
+    """Creates link variables used for linking actions."""
     if library_search_directories == None:
         library_search_directories = depset()
     elif type(library_search_directories) == "list":
@@ -332,28 +302,355 @@ def create_link_variables(
     )
 
 # =============================================================================
-# get_memory_inefficient_command_line (Phase 3 stub)
+# Phase 3: create_library_to_link
 # =============================================================================
+
+def create_library_to_link(
+        *,
+        actions,
+        feature_configuration = None,
+        cc_toolchain = None,
+        static_library = None,
+        pic_static_library = None,
+        dynamic_library = None,
+        interface_library = None,
+        alwayslink = False,
+        objects = None,
+        pic_objects = None):
+    """Creates a LibraryToLink provider instance.
+
+    Args:
+        actions: The ctx.actions object (required by API, unused in shim).
+        feature_configuration: Optional FeatureConfiguration.
+        cc_toolchain: Optional CcToolchainInfo.
+        static_library: Static library file (.a, .lib).
+        pic_static_library: Position-independent static library.
+        dynamic_library: Dynamic library file (.so, .dylib, .dll).
+        interface_library: Import library for Windows DLLs.
+        alwayslink: If True, use --whole-archive.
+        objects: Object files for linking.
+        pic_objects: Position-independent object files.
+
+    Returns:
+        LibraryToLink provider instance.
+    """
+    if actions == None:
+        fail("create_library_to_link: 'actions' parameter is required")
+
+    has_library = (
+        static_library != None or
+        pic_static_library != None or
+        dynamic_library != None or
+        interface_library != None or
+        objects != None or
+        pic_objects != None
+    )
+    if not has_library:
+        fail("create_library_to_link: at least one library artifact must be specified")
+
+    objects_depset = None
+    if objects != None:
+        if type(objects) == "depset":
+            objects_depset = objects
+        else:
+            objects_depset = depset(objects)
+
+    pic_objects_depset = None
+    if pic_objects != None:
+        if type(pic_objects) == "depset":
+            pic_objects_depset = pic_objects
+        else:
+            pic_objects_depset = depset(pic_objects)
+
+    return LibraryToLink(
+        static_library = static_library,
+        pic_static_library = pic_static_library,
+        dynamic_library = dynamic_library,
+        interface_library = interface_library,
+        alwayslink = alwayslink,
+        objects = objects_depset,
+        pic_objects = pic_objects_depset,
+    )
+
+# =============================================================================
+# Phase 3: create_linker_input
+# =============================================================================
+
+def create_linker_input(
+        *,
+        owner,
+        libraries = None,
+        user_link_flags = None,
+        additional_inputs = None):
+    """Creates a LinkerInput provider instance.
+
+    Args:
+        owner: Label of the target that produced these inputs (required).
+        libraries: Depset of LibraryToLink.
+        user_link_flags: List of user linker flags.
+        additional_inputs: Depset of additional files.
+
+    Returns:
+        LinkerInput provider instance.
+    """
+    if owner == None:
+        fail("create_linker_input: 'owner' parameter is required")
+
+    if libraries == None:
+        libraries_depset = depset()
+    elif type(libraries) == "depset":
+        libraries_depset = libraries
+    else:
+        libraries_depset = depset(libraries)
+
+    if user_link_flags == None:
+        flags_list = []
+    elif type(user_link_flags) == "depset":
+        flags_list = user_link_flags.to_list()
+    else:
+        flags_list = list(user_link_flags)
+
+    if additional_inputs == None:
+        additional_depset = depset()
+    elif type(additional_inputs) == "depset":
+        additional_depset = additional_inputs
+    else:
+        additional_depset = depset(additional_inputs)
+
+    return LinkerInput(
+        owner = owner,
+        libraries = libraries_depset,
+        user_link_flags = flags_list,
+        additional_inputs = additional_depset,
+    )
+
+# =============================================================================
+# Phase 3: create_linking_context
+# =============================================================================
+
+def create_linking_context(
+        *,
+        linker_inputs = None,
+        owner = None,
+        libraries_to_link = None,
+        user_link_flags = None,
+        additional_inputs = None):
+    """Creates a CcLinkingContext from linker inputs.
+
+    Args:
+        linker_inputs: Depset of LinkerInput.
+        owner: Label (unused, for API compat).
+        libraries_to_link: Deprecated.
+        user_link_flags: Deprecated.
+        additional_inputs: Deprecated.
+
+    Returns:
+        CcLinkingContext provider.
+    """
+    if linker_inputs == None:
+        linker_inputs = depset()
+    elif type(linker_inputs) == "list":
+        linker_inputs = depset(linker_inputs)
+
+    return CcLinkingContext(
+        linker_inputs = linker_inputs,
+    )
+
+# =============================================================================
+# Phase 3: merge_cc_infos
+# =============================================================================
+
+def merge_cc_infos(*, direct_cc_infos = [], cc_infos = []):
+    """Merges multiple CcInfo providers into one.
+
+    Args:
+        direct_cc_infos: CcInfo providers with directly exported headers.
+        cc_infos: CcInfo providers for transitive-only headers.
+
+    Returns:
+        Merged CcInfo provider.
+    """
+    all_headers = []
+    all_includes = []
+    all_quote_includes = []
+    all_system_includes = []
+    all_framework_includes = []
+    all_defines = []
+    all_local_defines = []
+    all_linker_inputs = []
+
+    all_cc_infos = list(direct_cc_infos) + list(cc_infos)
+
+    for cc_info in all_cc_infos:
+        if cc_info == None:
+            continue
+
+        compilation_ctx = getattr(cc_info, "compilation_context", None)
+        if compilation_ctx != None:
+            headers = getattr(compilation_ctx, "headers", None)
+            if headers != None:
+                all_headers.append(headers)
+            includes = getattr(compilation_ctx, "includes", None)
+            if includes != None:
+                all_includes.append(includes)
+            quote_includes = getattr(compilation_ctx, "quote_includes", None)
+            if quote_includes != None:
+                all_quote_includes.append(quote_includes)
+            system_includes = getattr(compilation_ctx, "system_includes", None)
+            if system_includes != None:
+                all_system_includes.append(system_includes)
+            framework_includes = getattr(compilation_ctx, "framework_includes", None)
+            if framework_includes != None:
+                all_framework_includes.append(framework_includes)
+            defines = getattr(compilation_ctx, "defines", None)
+            if defines != None:
+                all_defines.append(defines)
+            local_defines = getattr(compilation_ctx, "local_defines", None)
+            if local_defines != None:
+                all_local_defines.append(local_defines)
+
+        linking_ctx = getattr(cc_info, "linking_context", None)
+        if linking_ctx != None:
+            linker_inputs = getattr(linking_ctx, "linker_inputs", None)
+            if linker_inputs != None:
+                all_linker_inputs.append(linker_inputs)
+
+    merged_compilation_context = CcCompilationContext(
+        headers = depset(transitive = all_headers) if all_headers else depset(),
+        includes = depset(transitive = all_includes) if all_includes else depset(),
+        quote_includes = depset(transitive = all_quote_includes) if all_quote_includes else depset(),
+        system_includes = depset(transitive = all_system_includes) if all_system_includes else depset(),
+        framework_includes = depset(transitive = all_framework_includes) if all_framework_includes else depset(),
+        defines = depset(transitive = all_defines) if all_defines else depset(),
+        local_defines = depset(transitive = all_local_defines) if all_local_defines else depset(),
+    )
+
+    merged_linking_context = CcLinkingContext(
+        linker_inputs = depset(transitive = all_linker_inputs) if all_linker_inputs else depset(),
+    )
+
+    return CcInfo(
+        compilation_context = merged_compilation_context,
+        linking_context = merged_linking_context,
+    )
+
+# =============================================================================
+# Phase 3: get_memory_inefficient_command_line (full implementation)
+# =============================================================================
+
+def _is_windows_msvc(enabled_features, cc_toolchain):
+    """Determines if we're using MSVC-style flags."""
+    msvc_features = ["msvc_env", "windows_export_all_symbols", "compiler_cl"]
+    for feature in msvc_features:
+        if feature in enabled_features:
+            return True
+    if cc_toolchain:
+        target_cpu = getattr(cc_toolchain, "cpu", "")
+        if "msvc" in target_cpu or "windows" in target_cpu:
+            return True
+    return False
+
+def _to_list(value):
+    """Converts a value to a list, handling depsets and None."""
+    if value == None:
+        return []
+    if type(value) == "depset":
+        return value.to_list()
+    if type(value) == "list":
+        return value
+    return [value]
+
+def _get_path(file_or_path):
+    """Extracts path from a File object or returns the string path."""
+    if file_or_path == None:
+        return None
+    if hasattr(file_or_path, "path"):
+        return file_or_path.path
+    return str(file_or_path)
 
 def get_memory_inefficient_command_line(*, feature_configuration, action_name, variables = None):
     """Returns flattened command line flags for a given action.
 
-    TODO: Phase 3 implementation with full template expansion.
+    Args:
+        feature_configuration: FeatureConfiguration to query.
+        action_name: Name of the action.
+        variables: CcLinkVariables for template expansion.
+
+    Returns:
+        List of command line flag strings.
     """
-    return []
+    flags = []
+
+    if variables == None:
+        return flags
+
+    cc_toolchain = getattr(feature_configuration, "cc_toolchain", None)
+    enabled_features = getattr(feature_configuration, "enabled_features", [])
+    is_msvc = _is_windows_msvc(enabled_features, cc_toolchain)
+
+    # Output file path
+    output_execpath = getattr(variables, "output_execpath", None)
+    if output_execpath:
+        if is_msvc:
+            flags.append("/OUT:" + output_execpath)
+        else:
+            flags.extend(["-o", output_execpath])
+
+    # Library search directories (-L)
+    library_search_directories = getattr(variables, "library_search_directories", None)
+    if library_search_directories:
+        for dir in _to_list(library_search_directories):
+            if is_msvc:
+                flags.append("/LIBPATH:" + dir)
+            else:
+                flags.append("-L" + dir)
+
+    # Runtime library search directories (-rpath)
+    runtime_library_search_directories = getattr(variables, "runtime_library_search_directories", None)
+    if runtime_library_search_directories:
+        for dir in _to_list(runtime_library_search_directories):
+            if not is_msvc:
+                flags.append("-Wl,-rpath," + dir)
+
+    # User link flags
+    user_link_flags = getattr(variables, "user_link_flags", None)
+    if user_link_flags:
+        flags.extend(_to_list(user_link_flags))
+
+    # Shared library flag
+    is_linking_dynamic_library = getattr(variables, "is_linking_dynamic_library", False)
+    if is_linking_dynamic_library:
+        if is_msvc:
+            flags.append("/DLL")
+        else:
+            flags.append("-shared")
+
+    # Linker param file (response file)
+    linker_param_file = getattr(variables, "linker_param_file", None)
+    if linker_param_file:
+        flags.append("@" + linker_param_file)
+
+    return flags
 
 # =============================================================================
 # Public API
 # =============================================================================
 
 cc_common = struct(
+    # Phase 2 functions
     configure_features = configure_features,
     is_enabled = is_enabled,
     action_is_enabled = action_is_enabled,
     get_tool_for_action = get_tool_for_action,
     get_environment_variables = get_environment_variables,
     create_link_variables = create_link_variables,
+    # Phase 3 functions
+    create_library_to_link = create_library_to_link,
+    create_linker_input = create_linker_input,
+    create_linking_context = create_linking_context,
+    merge_cc_infos = merge_cc_infos,
     get_memory_inefficient_command_line = get_memory_inefficient_command_line,
+    # Providers and constants
     FeatureConfiguration = FeatureConfiguration,
     CcLinkVariables = CcLinkVariables,
     ACTION_NAMES = ACTION_NAMES,
