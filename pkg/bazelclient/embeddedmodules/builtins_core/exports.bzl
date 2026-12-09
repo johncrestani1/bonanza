@@ -9,6 +9,8 @@ load(
     "LibraryToLink",
     "LinkerInput",
 )
+# Load cc_common module for rules_rust compatibility
+load(":cc_common.bzl", "cc_common", "FeatureConfiguration", "CcLinkVariables", "ACTION_NAMES")
 
 AnalysisFailureInfo = provider()
 AnalysisTestResultInfo = provider()
@@ -1587,6 +1589,7 @@ exported_rules = {
 exported_toplevels = {
     "AnalysisFailureInfo": AnalysisFailureInfo,
     "CcInfo": CcInfo,
+    "cc_common": cc_common,
     "AnalysisTestResultInfo": AnalysisTestResultInfo,
     "DefaultInfo": DefaultInfo,
     "OutputGroupInfo": OutputGroupInfo,
