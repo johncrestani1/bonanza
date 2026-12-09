@@ -344,6 +344,12 @@ following: `"zip"`, `"jar"`, `"war"`, `"aar"`, `"tar"`, `"tar.gz"`, `"tgz"`,
             "back to patch command line tool and patch_tool attribute is not specified, " +
             "`patch` will be used. This only affects patch files in the `patches` attribute.",
     ),
+    "patch_strip": attr.int(
+        default = 0,
+        doc = "Strip the specified number of leading path components from file names " +
+              "in patches. If set to a non-zero value, this takes precedence over " +
+              "the -p flag in patch_args. Equivalent to patch -pN.",
+    ),
     "patch_cmds": attr.string_list(
         default = [],
         doc = "Sequence of Bash commands to be applied on Linux/Macos after patches are applied.",

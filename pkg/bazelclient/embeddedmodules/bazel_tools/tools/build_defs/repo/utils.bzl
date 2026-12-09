@@ -194,7 +194,10 @@ def patch(ctx, patches = None, patch_cmds = None, patch_cmds_win = None, patch_t
 
     # Apply local patches
     if native_patch and _use_native_patch(patch_args):
-        if patch_args:
+        # patch_strip attribute takes precedence over patch_args
+        if hasattr(ctx.attr, 'patch_strip') and ctx.attr.patch_strip > 0:
+            strip = ctx.attr.patch_strip
+        elif patch_args:
             strip = int(patch_args[-1][2:])
         else:
             strip = 0
